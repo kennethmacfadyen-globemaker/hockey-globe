@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🏒 Live Hockey Globe</title>
+  <meta name="description" content="Today's ice hockey games visualised as arcs on a spinning globe. Powered by the API-Sports Hockey API." />
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #04091a;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      color: #fff;
+    }
+    #app { width: 100vw; height: 100vh; display: flex; flex-direction: column; }
+
+    /* ── Header ── */
+    #header { text-align: center; padding: 14px 20px 2px; flex-shrink: 0; }
+    #header h1 {
+      font-size: clamp(1.1rem, 3vw, 1.75rem);
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      background: linear-gradient(90deg, #60a5fa 0%, #e2e8f0 45%, #ef4444 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    #header p { margin-top: 2px; color: rgba(255,255,255,0.38); font-size: 0.78rem; }
+    #header a { color: #60a5fa; text-decoration: none; }
+
+    /* ── Stats ── */
+    #stats {
+      display: flex; justify-content: center; gap: 24px;
+      padding: 6px 20px 4px; flex-shrink: 0;
+    }
+    .stat { text-align: center; }
+    .stat-value { font-size: clamp(0.95rem, 2.5vw, 1.4rem); font-weight: 700; }
+    .stat-label { font-size: 0.65rem; color: rgba(255,255,255,0.35); text-transform: uppercase; letter-spacing: 0.08em; margin-top: 1px; }
+
+    /* ── Controls ── */
+    #controls { display: flex; justify-content: center; gap: 8px; padding: 4px 20px 2px; flex-shrink: 0; flex-wrap: wrap; }
+    .ctrl-btn {
+      background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.14);
+      color: rgba(255,255,255,0.58); border-radius: 20px; padding: 4px 14px;
+      font-size: 0.74rem; cursor: pointer; transition: all 0.15s;
+    }
+    .ctrl-btn:hover { background: rgba(255,255,255,0.13); color: #fff; }
+    .ctrl-btn.active { background: rgba(96,165,250,0.2); border-color: #60a5fa; color: #93c5fd; }
+    .ctrl-btn.live-btn.active { background: rgba(239,68,68,0.18); border-color: #ef4444; color: #fca5a5; }
+
+    /* ── Globe ── */
+    #globe-container { flex: 1; min-height: 0; position: relative; }
+    #globe-container svg { display: block; }
+
+    /* ── Legend ── */
+    #legend {
+      display: flex; justify-content: center; align-items: center;
+      gap: 14px; padding: 5px 20px 10px; flex-shrink: 0; flex-wrap: wrap;
+    }
+    .legend-item { display: flex; align-items: center; gap: 5px; }
+    .legend-line { width: 22px; height: 3px; border-radius: 2px; }
+    .legend-text { font-size: 0.7rem; color: rgba(255,255,255,0.5); }
+
+    /* ── Settings button ── */
+    #settings-btn {
+      position: fixed; top: 12px; right: 14px; z-index: 50;
+      background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16);
+      color: rgba(255,255,255,0.65); border-radius: 8px; padding: 5px 10px;
+      font-size: 1.05rem; cursor: pointer; transition: all 0.15s; line-height: 1;
+    }
+    #settings-btn:hover { background: rgba(255,255,255,0.13); color: #fff; }
+
+    /* ── Settings panel ── */
+    #settings-panel {
+      position: fixed; top: 0; right: 0; bottom: 0; width: 300px;
+      background: rgba(4,9,26,0.98); border-left: 1px solid rgba(96,165,250,0.18);
+      padding: 22px 20px; z-index: 100;
+      transform: translateX(100%); transition: transform 0.25s ease;
+      overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+    }
+    #settings-panel.open { transform: translateX(0); }
+    .sp-close {
+      position: absolute; top: 14px; right: 14px; background: none; border: none;
+      color: rgba(255,255,255,0.4); font-size: 1.1rem; cursor: pointer; line-height: 1;
+    }
+    .sp-close:hover { color: #fff; }
+    .sp-h { font-size: 0.82rem; font-weight: 700; color: #93c5fd; text-transform: uppercase; letter-spacing: 0.06em; }
+    .sp-p { font-size: 0.76rem; color: rgba(255,255,255,0.45); line-height: 1.5; }
+    .sp-p a { color: #60a5fa; }
+    .sp-input {
+      width: 100%; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 6px; padding: 8px 10px; color: #fff; font-size: 0.8rem;
+      outline: none; font-family: monospace;
+    }
+    .sp-input:focus { border-color: #60a5fa; }
+    .sp-save {
+      background: #1d4ed8; border: none; color: #fff; border-radius: 6px;
+      padding: 8px 16px; font-size: 0.82rem; cursor: pointer; width: 100%;
+      transition: background 0.15s; font-weight: 600;
+    }
+    .sp-save:hover { background: #2563eb; }
+    .sp-divider { border: none; border-top: 1px solid rgba(255,255,255,0.08); }
+
+    /* ── Tooltip ── */
+    #tooltip {
+      position: fixed; pointer-events: none;
+      background: rgba(4,9,26,0.97); border: 1px solid rgba(96,165,250,0.25);
+      border-radius: 10px; padding: 12px 16px; min-width: 210px; max-width: 280px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.7); display: none; z-index: 200;
+    }
+    .t-league { font-size: 0.67rem; color: rgba(255,255,255,0.35); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 8px; }
+    .t-teams { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
+    .t-team { text-align: center; flex: 1; }
+    .t-abbr { font-size: 1.15rem; font-weight: 800; letter-spacing: 0.04em; }
+    .t-name { font-size: 0.65rem; color: rgba(255,255,255,0.45); line-height: 1.25; margin-top: 1px; }
+    .t-at { color: rgba(255,255,255,0.25); font-size: 0.82rem; flex-shrink: 0; }
+    .t-score-row { text-align: center; margin: 4px 0; }
+    .t-score { font-size: 1.9rem; font-weight: 900; letter-spacing: 0.12em; line-height: 1; }
+    .t-status { font-size: 0.74rem; margin-top: 3px; }
+    .t-time { font-size: 0.7rem; color: rgba(255,255,255,0.35); margin-top: 6px; text-align: center; }
+
+    /* ── No-key overlay ── */
+    #no-key {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center; display: none;
+    }
+    #no-key p { color: rgba(255,255,255,0.45); font-size: 0.88rem; margin-bottom: 10px; line-height: 1.5; }
+    #no-key button {
+      background: #1d4ed8; border: none; color: #fff; border-radius: 8px;
+      padding: 9px 22px; font-size: 0.85rem; cursor: pointer; font-weight: 600;
+    }
+
+    /* ── Status bar ── */
+    #status-bar {
+      position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
+      font-size: 0.7rem; color: rgba(255,255,255,0.22);
+      display: flex; align-items: center; gap: 8px; z-index: 10;
+      white-space: nowrap;
+    }
+    #pulse { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; animation: pulse 2s infinite; flex-shrink: 0; }
+    @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.35;transform:scale(0.65)} }
+    #pulse.loading { background: #60a5fa; animation: none; opacity: 0.7; }
+    #pulse.warn    { background: #f97316; animation: none; opacity: 0.9; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <h1>🏒 Live Hockey Globe</h1>
+    <p>Today's games as arcs on a globe · <a href="https://api-sports.io" target="_blank">api-sports.io</a> · free tier 100 req/day</p>
+  </div>
+
+  <div id="stats">
+    <div class="stat"><div class="stat-value" style="color:#60a5fa" id="s-total">—</div><div class="stat-label">Today</div></div>
+    <div class="stat"><div class="stat-value" style="color:#ef4444" id="s-live">—</div><div class="stat-label">Live 🔴</div></div>
+    <div class="stat"><div class="stat-value" style="color:#a3e635" id="s-final">—</div><div class="stat-label">Final</div></div>
+    <div class="stat"><div class="stat-value" style="color:#e2e8f0" id="s-upcoming">—</div><div class="stat-label">Upcoming</div></div>
+  </div>
+
+  <div id="controls">
+    <button class="ctrl-btn active" id="btn-all">All Games</button>
+    <button class="ctrl-btn live-btn" id="btn-live">🔴 Live Only</button>
+    <button class="ctrl-btn" id="btn-refresh">↻ Refresh</button>
+  </div>
+
+  <div id="globe-container">
+    <div id="no-key">
+      <p>Enter your free API key to load today's games.<br>Teams are already placed on the globe.</p>
+      <button onclick="document.getElementById('settings-panel').classList.add('open')">⚙ Add API Key</button>
+    </div>
+  </div>
+
+  <div id="legend">
+    <div class="legend-item"><div class="legend-line" style="background:#ef4444"></div><span class="legend-text">Live</span></div>
+    <div class="legend-item"><div class="legend-line" style="background:#60a5fa"></div><span class="legend-text">Upcoming</span></div>
+    <div class="legend-item"><div class="legend-line" style="background:rgba(255,255,255,0.22);border-top:1px dashed rgba(255,255,255,0.4)"></div><span class="legend-text">Final</span></div>
+    <div class="legend-item"><div style="width:8px;height:8px;border-radius:50%;background:#93c5fd;border:2px solid #60a5fa"></div><span class="legend-text" style="margin-left:3px">Playing today</span></div>
+    <div class="legend-item"><div style="width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,0.3)"></div><span class="legend-text" style="margin-left:3px">No game today</span></div>
+  </div>
+</div>
+
+<!-- Settings button -->
+<button id="settings-btn" title="Configure API key">⚙</button>
+
+<!-- Settings panel -->
+<div id="settings-panel">
+  <button class="sp-close" onclick="this.closest('#settings-panel').classList.remove('open')">✕</button>
+  <div class="sp-h">API Key</div>
+  <div class="sp-p">Free at <a href="https://api-sports.io" target="_blank">api-sports.io</a> — 100 req/day, no credit card. Copy your key from the dashboard.</div>
+  <input class="sp-input" id="key-input" type="password" placeholder="Paste x-apisports-key here…" autocomplete="off" />
+
+  <hr class="sp-divider" />
+  <div class="sp-h">League</div>
+  <div class="sp-p">NHL = 57 · KHL = 116 · AHL = 83 · SHL = 106 · Liiga = 107 · IIHF Worlds = 25</div>
+  <input class="sp-input" id="league-input" type="number" placeholder="57" />
+
+  <hr class="sp-divider" />
+  <div class="sp-h">Season</div>
+  <div class="sp-p">Year the season started. NHL 2025-26 → 2025</div>
+  <input class="sp-input" id="season-input" type="number" placeholder="2025" />
+
+  <button class="sp-save" onclick="saveSettings()">Save &amp; Reload</button>
+</div>
+
+<!-- Tooltip -->
+<div id="tooltip">
+  <div class="t-league" id="t-league">NHL · Regular Season</div>
+  <div class="t-teams">
+    <div class="t-team"><div class="t-abbr" id="t-away-abbr">TOR</div><div class="t-name" id="t-away-name">Toronto Maple Leafs</div></div>
+    <div class="t-at">@</div>
+    <div class="t-team"><div class="t-abbr" id="t-home-abbr">BOS</div><div class="t-name" id="t-home-name">Boston Bruins</div></div>
+  </div>
+  <div class="t-score-row">
+    <div class="t-score" id="t-score">3 – 2</div>
+    <div class="t-status" id="t-status">Final</div>
+  </div>
+  <div class="t-time" id="t-time"></div>
+</div>
+
+<!-- Status bar -->
+<div id="status-bar"><div id="pulse"></div><span id="status-text">Loading…</span></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+// TEAM REGISTRY — arena coordinates, abbreviation, primary color
+// ═══════════════════════════════════════════════════════════════
+const TEAMS = {
+  // NHL (32 teams)
+  "Anaheim Ducks":         { lat:33.808, lon:-117.877, abbr:"ANA", c:"#fc4c02" },
+  "Boston Bruins":         { lat:42.366, lon:-71.062,  abbr:"BOS", c:"#fcb514" },
+  "Buffalo Sabres":        { lat:42.895, lon:-78.877,  abbr:"BUF", c:"#003087" },
+  "Calgary Flames":        { lat:51.037, lon:-114.052, abbr:"CGY", c:"#c8102e" },
+  "Carolina Hurricanes":   { lat:35.803, lon:-78.722,  abbr:"CAR", c:"#cc0000" },
+  "Chicago Blackhawks":    { lat:41.881, lon:-87.674,  abbr:"CHI", c:"#cf0a2c" },
+  "Colorado Avalanche":    { lat:39.749, lon:-105.008, abbr:"COL", c:"#6f263d" },
+  "Columbus Blue Jackets": { lat:39.969, lon:-82.996,  abbr:"CBJ", c:"#002654" },
+  "Dallas Stars":          { lat:32.790, lon:-96.810,  abbr:"DAL", c:"#006847" },
+  "Detroit Red Wings":     { lat:42.341, lon:-83.055,  abbr:"DET", c:"#ce1126" },
+  "Edmonton Oilers":       { lat:53.547, lon:-113.497, abbr:"EDM", c:"#ff4c00" },
+  "Florida Panthers":      { lat:26.158, lon:-80.326,  abbr:"FLA", c:"#041e42" },
+  "Los Angeles Kings":     { lat:34.043, lon:-118.267, abbr:"LAK", c:"#a2aaad" },
+  "Minnesota Wild":        { lat:44.945, lon:-93.101,  abbr:"MIN", c:"#154734" },
+  "Montreal Canadiens":    { lat:45.496, lon:-73.569,  abbr:"MTL", c:"#af1e2d" },
+  "Montréal Canadiens":    { lat:45.496, lon:-73.569,  abbr:"MTL", c:"#af1e2d" },
+  "Nashville Predators":   { lat:36.159, lon:-86.779,  abbr:"NSH", c:"#ffb81c" },
+  "New Jersey Devils":     { lat:40.734, lon:-74.171,  abbr:"NJD", c:"#ce1126" },
+  "New York Islanders":    { lat:40.722, lon:-73.723,  abbr:"NYI", c:"#003087" },
+  "New York Rangers":      { lat:40.750, lon:-73.993,  abbr:"NYR", c:"#0038a8" },
+  "Ottawa Senators":       { lat:45.297, lon:-75.927,  abbr:"OTT", c:"#e31837" },
+  "Philadelphia Flyers":   { lat:39.901, lon:-75.172,  abbr:"PHI", c:"#f74902" },
+  "Pittsburgh Penguins":   { lat:40.440, lon:-79.989,  abbr:"PIT", c:"#fcb514" },
+  "San Jose Sharks":       { lat:37.333, lon:-121.901, abbr:"SJS", c:"#006d75" },
+  "Seattle Kraken":        { lat:47.622, lon:-122.354, abbr:"SEA", c:"#99d9d9" },
+  "St. Louis Blues":       { lat:38.627, lon:-90.203,  abbr:"STL", c:"#002f87" },
+  "Tampa Bay Lightning":   { lat:27.943, lon:-82.452,  abbr:"TBL", c:"#002868" },
+  "Toronto Maple Leafs":   { lat:43.644, lon:-79.379,  abbr:"TOR", c:"#003e7e" },
+  "Utah Hockey Club":      { lat:40.768, lon:-111.901, abbr:"UTA", c:"#69b3e7" },
+  "Vancouver Canucks":     { lat:49.278, lon:-123.109, abbr:"VAN", c:"#00843d" },
+  "Vegas Golden Knights":  { lat:36.103, lon:-115.178, abbr:"VGK", c:"#b4975a" },
+  "Washington Capitals":   { lat:38.898, lon:-77.021,  abbr:"WSH", c:"#041e42" },
+  "Winnipeg Jets":         { lat:49.893, lon:-97.143,  abbr:"WPG", c:"#041e42" },
+  // KHL — major clubs
+  "CSKA Moscow":           { lat:55.795, lon:37.537,   abbr:"CSK", c:"#e31837" },
+  "HC CSKA Moscow":        { lat:55.795, lon:37.537,   abbr:"CSK", c:"#e31837" },
+  "SKA Saint Petersburg":  { lat:59.938, lon:30.316,   abbr:"SKA", c:"#003087" },
+  "SKA St. Petersburg":    { lat:59.938, lon:30.316,   abbr:"SKA", c:"#003087" },
+  "Metallurg Magnitogorsk":{ lat:53.376, lon:58.994,   abbr:"MMG", c:"#e31837" },
+  "Ak Bars Kazan":         { lat:55.793, lon:49.115,   abbr:"AKB", c:"#006400" },
+  "Avangard Omsk":         { lat:55.000, lon:73.368,   abbr:"AVG", c:"#ff6600" },
+  "Lokomotiv Yaroslavl":   { lat:57.626, lon:39.893,   abbr:"LOK", c:"#c8102e" },
+  "Dinamo Moscow":         { lat:55.820, lon:37.452,   abbr:"DIN", c:"#003087" },
+  "Spartak Moscow":        { lat:55.822, lon:37.443,   abbr:"SPT", c:"#cc0000" },
+  "HC Sochi":              { lat:43.585, lon:39.723,   abbr:"SOC", c:"#0066cc" },
+  "Salavat Yulaev Ufa":    { lat:54.734, lon:55.958,   abbr:"SLV", c:"#006400" },
+  "Traktor Chelyabinsk":   { lat:55.154, lon:61.430,   abbr:"TRK", c:"#ff6600" },
+  "Barys Nur-Sultan":      { lat:51.180, lon:71.446,   abbr:"BAR", c:"#003087" },
+  "Jokerit":               { lat:60.204, lon:24.932,   abbr:"JOK", c:"#e31837" },
+  "Dinamo Riga":           { lat:56.948, lon:24.105,   abbr:"RIG", c:"#003087" },
+  "Dinamo Minsk":          { lat:53.906, lon:27.562,   abbr:"DMN", c:"#003087" },
+  "Amur Khabarovsk":       { lat:48.480, lon:135.072,  abbr:"AMR", c:"#ff6600" },
+  // SHL
+  "Djurgårdens IF":        { lat:59.330, lon:18.050,   abbr:"DJU", c:"#003087" },
+  "Frölunda HC":           { lat:57.707, lon:11.938,   abbr:"FRL", c:"#c8102e" },
+  "Skellefteå AIK":        { lat:64.750, lon:20.952,   abbr:"SKE", c:"#ffeb00" },
+  "Luleå HF":              { lat:65.584, lon:22.157,   abbr:"LUL", c:"#003087" },
+  // Liiga (Finland)
+  "TPS Turku":             { lat:60.453, lon:22.264,   abbr:"TPS", c:"#003087" },
+  "HIFK":                  { lat:60.186, lon:24.964,   abbr:"HIF", c:"#c8102e" },
+  "Tappara":               { lat:61.498, lon:23.762,   abbr:"TAP", c:"#003087" },
+  "Ilves":                 { lat:61.498, lon:23.762,   abbr:"ILV", c:"#e31837" },
+  // Swiss NLA
+  "ZSC Lions":             { lat:47.376, lon:8.548,    abbr:"ZSC", c:"#003087" },
+  "HC Davos":              { lat:46.800, lon:9.832,    abbr:"DAV", c:"#003087" },
+  "EV Zug":                { lat:47.173, lon:8.516,    abbr:"ZUG", c:"#003087" },
+  // IIHF
+  "Canada":                { lat:45.424, lon:-75.695,  abbr:"CAN", c:"#cc0000" },
+  "USA":                   { lat:38.907, lon:-77.036,  abbr:"USA", c:"#0038a8" },
+  "Russia":                { lat:55.755, lon:37.617,   abbr:"RUS", c:"#e31837" },
+  "Sweden":                { lat:59.334, lon:18.063,   abbr:"SWE", c:"#006aa7" },
+  "Finland":               { lat:60.170, lon:24.932,   abbr:"FIN", c:"#003580" },
+  "Czech Republic":        { lat:50.088, lon:14.420,   abbr:"CZE", c:"#d7141a" },
+  "Germany":               { lat:52.520, lon:13.405,   abbr:"GER", c:"#e31837" },
+  "Switzerland":           { lat:46.948, lon:7.448,    abbr:"SUI", c:"#cc0000" },
+};
+
+// Normalise team name → lookup (handle accents etc.)
+function findTeam(name) {
+  if (!name) return null;
+  if (TEAMS[name]) return { ...TEAMS[name], name };
+  // Try case-insensitive
+  const lc = name.toLowerCase();
+  for (const [k, v] of Object.entries(TEAMS)) {
+    if (k.toLowerCase() === lc) return { ...v, name };
+  }
+  return null;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// CONFIG
+// ═══════════════════════════════════════════════════════════════
+let API_KEY   = localStorage.getItem('hg-key')    || '';
+let LEAGUE_ID = localStorage.getItem('hg-league') || '57';
+let SEASON    = localStorage.getItem('hg-season') || '2025';
+
+document.getElementById('key-input').value    = API_KEY;
+document.getElementById('league-input').value = LEAGUE_ID;
+document.getElementById('season-input').value = SEASON;
+
+document.getElementById('settings-btn').addEventListener('click', () =>
+  document.getElementById('settings-panel').classList.toggle('open')
+);
+function saveSettings() {
+  API_KEY   = document.getElementById('key-input').value.trim();
+  LEAGUE_ID = document.getElementById('league-input').value.trim() || '57';
+  SEASON    = document.getElementById('season-input').value.trim() || '2025';
+  localStorage.setItem('hg-key',    API_KEY);
+  localStorage.setItem('hg-league', LEAGUE_ID);
+  localStorage.setItem('hg-season', SEASON);
+  document.getElementById('settings-panel').classList.remove('open');
+  fetchGames();
+}
+
+// ═══════════════════════════════════════════════════════════════
+// GLOBE
+// ═══════════════════════════════════════════════════════════════
+const container = document.getElementById('globe-container');
+const W = container.offsetWidth, H = container.offsetHeight;
+const cx = W / 2, cy = H / 2;
+const R  = Math.min(W, H) * 0.43;
+
+const projection = d3.geoOrthographic()
+  .scale(R).translate([cx, cy]).rotate([-95, -38, 0]).clipAngle(90);
+
+let pathFn = d3.geoPath().projection(projection);
+
+const svg = d3.select(container).append('svg')
+  .attr('width', W).attr('height', H).style('cursor', 'grab');
+
+// ── Defs ──
+const defs = svg.append('defs');
+
+// Globe clip mask
+const clipCircle = defs.append('clipPath').attr('id', 'g-clip')
+  .append('circle').attr('cx', cx).attr('cy', cy).attr('r', R);
+
+// Glow filter for live arcs
+const lg = defs.append('filter').attr('id', 'lg').attr('x','-60%').attr('y','-60%').attr('width','220%').attr('height','220%');
+lg.append('feGaussianBlur').attr('in','SourceGraphic').attr('stdDeviation','4').attr('result','b');
+const lgm = lg.append('feMerge');
+lgm.append('feMergeNode').attr('in','b');
+lgm.append('feMergeNode').attr('in','SourceGraphic');
+
+// Globe glow filter
+const gg = defs.append('filter').attr('id', 'gg');
+gg.append('feGaussianBlur').attr('stdDeviation','7').attr('result','b');
+const ggm = gg.append('feMerge');
+ggm.append('feMergeNode').attr('in','b');
+ggm.append('feMergeNode').attr('in','SourceGraphic');
+
+// ── Ocean + atmosphere ──
+const oceanCircle = svg.append('circle')
+  .attr('cx', cx).attr('cy', cy).attr('r', R)
+  .attr('fill', '#06101f');
+const glowRing = svg.append('circle')
+  .attr('cx', cx).attr('cy', cy).attr('r', R)
+  .attr('fill', 'none').attr('stroke', 'rgba(96,165,250,0.14)').attr('stroke-width', 3)
+  .style('filter', 'url(#gg)');
+
+// ── Graticule ──
+const gratPath = svg.append('path')
+  .datum(d3.geoGraticule()())
+  .attr('fill', 'none').attr('stroke', 'rgba(255,255,255,0.04)').attr('stroke-width', 0.5)
+  .attr('d', pathFn);
+
+// ── Countries ──
+const countryGroup = svg.append('g').attr('class', 'countries');
+d3.json('https://raw.githubusercontent.com/holtzy/D3-graph-gallery/master/DATA/world.geojson').then(world => {
+  countryGroup.selectAll('path').data(world.features).enter().append('path')
+    .attr('d', pathFn)
+    .attr('fill', '#0a1928')
+    .attr('stroke', 'rgba(255,255,255,0.08)')
+    .attr('stroke-width', 0.35);
+});
+
+// ── Arc group (clipped) ──
+const arcGroup = svg.append('g').attr('class', 'arcs').attr('clip-path', 'url(#g-clip)');
+
+// ── Team dot group (clipped) ──
+const teamGroup = svg.append('g').attr('class', 'teams').attr('clip-path', 'url(#g-clip)');
+
+// ═══════════════════════════════════════════════════════════════
+// TEAM DOTS
+// ═══════════════════════════════════════════════════════════════
+function renderTeamDots(activeSet) {
+  teamGroup.selectAll('*').remove();
+  const rot = projection.rotate();
+  const centre = [-rot[0], -rot[1]];
+  const seen = new Set();
+
+  Object.entries(TEAMS).forEach(([name, t]) => {
+    const key = t.abbr + t.lat; // deduplicate exact same coords (e.g. MTL variants)
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    const active = activeSet.has(name) ||
+      Object.keys(TEAMS).some(k => TEAMS[k].abbr === t.abbr && activeSet.has(k));
+
+    const onFront = d3.geoDistance([t.lon, t.lat], centre) < Math.PI / 2;
+    const coords  = onFront ? projection([t.lon, t.lat]) : null;
+
+    const g = teamGroup.append('g')
+      .attr('class', 'team-dot').datum(t)
+      .attr('transform', coords ? `translate(${coords[0]},${coords[1]})` : 'translate(-9999,-9999)')
+      .attr('display', coords ? null : 'none');
+
+    // Outer ring
+    g.append('circle')
+      .attr('r', active ? 7 : 4)
+      .attr('fill', active ? `${t.c}22` : 'none')
+      .attr('stroke', active ? t.c : 'rgba(255,255,255,0.2)')
+      .attr('stroke-width', active ? 1.5 : 0.8);
+
+    // Inner puck dot
+    g.append('circle')
+      .attr('r', active ? 3.5 : 2)
+      .attr('fill', active ? t.c : 'rgba(255,255,255,0.35)');
+
+    // Label (always for active, only at zoom for inactive)
+    if (active || R > 160) {
+      g.append('text')
+        .attr('dy', active ? -10 : -7)
+        .attr('text-anchor', 'middle')
+        .style('font-size', active ? '9px' : '7px')
+        .style('font-weight', active ? '700' : '400')
+        .style('fill', active ? '#e2e8f0' : 'rgba(255,255,255,0.28)')
+        .style('pointer-events', 'none')
+        .text(t.abbr);
+    }
+  });
+}
+
+// Update team dot positions on globe rotation/zoom
+function updateTeamDots() {
+  const rot = projection.rotate();
+  const centre = [-rot[0], -rot[1]];
+  teamGroup.selectAll('g.team-dot').each(function(d) {
+    const onFront = d3.geoDistance([d.lon, d.lat], centre) < Math.PI / 2;
+    const coords  = onFront ? projection([d.lon, d.lat]) : null;
+    d3.select(this)
+      .attr('transform', coords ? `translate(${coords[0]},${coords[1]})` : 'translate(-9999,-9999)')
+      .attr('display', coords ? null : 'none');
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════
+// GAME ARCS
+// ═══════════════════════════════════════════════════════════════
+function statusKind(s) {
+  const code = s?.short || '';
+  if (['1P','2P','3P','OT','SO','LIVE','BT','HT'].includes(code)) return 'live';
+  if (['FT','AOT','APen','AET'].includes(code))                     return 'final';
+  return 'upcoming';
+}
+
+let allGames = [];
+let showLiveOnly = false;
+
+function renderArcs(games) {
+  arcGroup.selectAll('*').remove();
+  const active = new Set();
+  const list = showLiveOnly ? games.filter(g => statusKind(g.status) === 'live') : games;
+
+  list.forEach(game => {
+    const hTeam = findTeam(game.teams?.home?.name);
+    const aTeam = findTeam(game.teams?.away?.name);
+    if (!hTeam || !aTeam) return;
+
+    active.add(game.teams.home.name);
+    active.add(game.teams.away.name);
+
+    const kind   = statusKind(game.status);
+    const colour = kind === 'live' ? '#ef4444' : kind === 'final' ? 'rgba(255,255,255,0.22)' : '#60a5fa';
+
+    const geo = { type: 'LineString', coordinates: [[aTeam.lon, aTeam.lat], [hTeam.lon, hTeam.lat]] };
+
+    // Live glow underneath
+    if (kind === 'live') {
+      arcGroup.append('path').datum({ geo })
+        .attr('d', pathFn(geo) || '')
+        .attr('fill', 'none').attr('stroke', '#ef4444')
+        .attr('stroke-width', 5).attr('opacity', 0.25)
+        .style('filter', 'url(#lg)');
+    }
+
+    // Main arc
+    const arc = arcGroup.append('path').datum({ geo, game })
+      .attr('d', pathFn(geo) || '')
+      .attr('fill', 'none')
+      .attr('stroke', colour)
+      .attr('stroke-width', kind === 'live' ? 2.5 : kind === 'final' ? 1.2 : 1.8)
+      .attr('stroke-dasharray', kind === 'final' ? '5 4' : null)
+      .attr('opacity', kind === 'final' ? 0.45 : 0.88)
+      .style('cursor', 'pointer')
+      .on('mouseover', function(ev) {
+        d3.select(this).attr('stroke-width', 4).attr('opacity', 1);
+        showTip(ev, game);
+      })
+      .on('mousemove', moveTip)
+      .on('mouseout', function() {
+        d3.select(this)
+          .attr('stroke-width', kind === 'live' ? 2.5 : kind === 'final' ? 1.2 : 1.8)
+          .attr('opacity', kind === 'final' ? 0.45 : 0.88);
+        hideTip();
+      });
+
+    // Pulse animation for live arcs
+    if (kind === 'live') {
+      (function pulse() {
+        arc.transition().duration(900).attr('opacity', 0.35)
+           .transition().duration(900).attr('opacity', 0.95).on('end', pulse);
+      })();
+    }
+  });
+
+  renderTeamDots(active);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// UPDATE ALL (called every animation frame)
+// ═══════════════════════════════════════════════════════════════
+function updateAll() {
+  pathFn = d3.geoPath().projection(projection);
+  gratPath.attr('d', pathFn);
+  countryGroup.selectAll('path').attr('d', pathFn);
+
+  // Re-project all arcs (D3 handles horizon clipping via clipAngle)
+  arcGroup.selectAll('path').each(function(d) {
+    if (!d?.geo) return;
+    d3.select(this).attr('d', pathFn(d.geo) || '');
+  });
+
+  // Re-project team dots
+  updateTeamDots();
+}
+
+// ═══════════════════════════════════════════════════════════════
+// DRAG / ZOOM / AUTOROTATE
+// ═══════════════════════════════════════════════════════════════
+let dragging = false;
+svg.call(d3.drag()
+  .on('start', () => { dragging = true; svg.style('cursor', 'grabbing'); })
+  .on('drag', ev => {
+    const r = projection.rotate();
+    const k = 75 / projection.scale();
+    projection.rotate([r[0] + ev.dx * k, r[1] - ev.dy * k]);
+    updateAll();
+  })
+  .on('end', () => { dragging = false; svg.style('cursor', 'grab'); })
+);
+
+svg.call(d3.zoom().scaleExtent([0.5, 10]).on('zoom', ev => {
+  const nr = R * ev.transform.k;
+  projection.scale(nr);
+  oceanCircle.attr('r', nr);
+  glowRing.attr('r', nr);
+  clipCircle.attr('r', nr);
+  updateAll();
+}));
+
+d3.timer(() => {
+  if (!dragging) {
+    const r = projection.rotate();
+    projection.rotate([r[0] + 0.07, r[1]]);
+    updateAll();
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════
+// TOOLTIP
+// ═══════════════════════════════════════════════════════════════
+const tip = document.getElementById('tooltip');
+function abbr(name) {
+  const t = findTeam(name);
+  return t ? t.abbr : (name || '').split(' ').slice(-1)[0].slice(0, 3).toUpperCase();
+}
+function showTip(ev, game) {
+  const h = game.teams?.home, a = game.teams?.away;
+  const hs = game.scores?.home?.total, as_ = game.scores?.away?.total;
+  const kind = statusKind(game.status);
+
+  document.getElementById('t-league').textContent =
+    `${game.league?.name || 'Hockey'} · ${game.league?.season || SEASON}`;
+  document.getElementById('t-away-abbr').textContent = abbr(a?.name);
+  document.getElementById('t-away-name').textContent = a?.name || '';
+  document.getElementById('t-home-abbr').textContent = abbr(h?.name);
+  document.getElementById('t-home-name').textContent = h?.name || '';
+
+  const scoreEl = document.getElementById('t-score');
+  if (hs != null && as_ != null) {
+    scoreEl.textContent = `${as_} – ${hs}`;
+    scoreEl.style.color = kind === 'live' ? '#ef4444' : '#fff';
+  } else {
+    scoreEl.textContent = 'vs';
+    scoreEl.style.color = 'rgba(255,255,255,0.35)';
+  }
+
+  const statusEl = document.getElementById('t-status');
+  statusEl.textContent = kind === 'live' ? `🔴 ${game.status?.long || 'Live'}` : (game.status?.long || '');
+  statusEl.style.color = kind === 'live' ? '#fca5a5' : kind === 'final' ? '#a3e635' : '#93c5fd';
+
+  const gameDate = game.date ? new Date(game.date) : null;
+  document.getElementById('t-time').textContent = gameDate
+    ? `${gameDate.toLocaleDateString()} · ${gameDate.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}`
+    : '';
+
+  moveTip(ev);
+  tip.style.display = 'block';
+}
+function moveTip(ev) {
+  const left = ev.clientX + 16 + 290 > window.innerWidth ? ev.clientX - 296 : ev.clientX + 16;
+  tip.style.left = left + 'px';
+  tip.style.top = (ev.clientY - 10) + 'px';
+}
+function hideTip() { tip.style.display = 'none'; }
+
+// ═══════════════════════════════════════════════════════════════
+// DATA FETCH
+// ═══════════════════════════════════════════════════════════════
+async function fetchGames() {
+  const pulse = document.getElementById('pulse');
+  const statusText = document.getElementById('status-text');
+  const noKey = document.getElementById('no-key');
+
+  if (!API_KEY) {
+    pulse.className = 'warn';
+    statusText.textContent = 'No API key — click ⚙ to add yours (free at api-sports.io)';
+    noKey.style.display = 'block';
+    renderTeamDots(new Set());
+    return;
+  }
+  noKey.style.display = 'none';
+
+  pulse.className = 'loading';
+  statusText.textContent = 'Fetching games…';
+
+  const today = new Date().toISOString().split('T')[0];
+  const url = `https://v1.hockey.api-sports.io/games?date=${today}&league=${LEAGUE_ID}&season=${SEASON}`;
+
+  try {
+    const res  = await fetch(url, { headers: { 'x-apisports-key': API_KEY } });
+    const data = await res.json();
+
+    if (data.errors && Object.keys(data.errors).length) {
+      const msg = JSON.stringify(Object.values(data.errors)[0]);
+      pulse.className = 'warn';
+      statusText.textContent = `API error: ${msg}`;
+      return;
+    }
+
+    allGames = data.response || [];
+    renderArcs(allGames);
+
+    const live     = allGames.filter(g => statusKind(g.status) === 'live').length;
+    const final    = allGames.filter(g => statusKind(g.status) === 'final').length;
+    const upcoming = allGames.length - live - final;
+
+    document.getElementById('s-total').textContent    = allGames.length;
+    document.getElementById('s-live').textContent     = live;
+    document.getElementById('s-final').textContent    = final;
+    document.getElementById('s-upcoming').textContent = upcoming;
+
+    pulse.className = '';
+    statusText.textContent = `${allGames.length} games today · ${live} live · updated ${new Date().toLocaleTimeString()}`;
+  } catch (err) {
+    pulse.className = 'warn';
+    statusText.textContent = `Fetch failed — ${err.message}`;
+    console.error(err);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+// CONTROLS
+// ═══════════════════════════════════════════════════════════════
+document.getElementById('btn-all').addEventListener('click', () => {
+  showLiveOnly = false;
+  document.getElementById('btn-all').classList.add('active');
+  document.getElementById('btn-live').classList.remove('active');
+  renderArcs(allGames);
+});
+document.getElementById('btn-live').addEventListener('click', () => {
+  showLiveOnly = true;
+  document.getElementById('btn-live').classList.add('active');
+  document.getElementById('btn-all').classList.remove('active');
+  renderArcs(allGames);
+});
+document.getElementById('btn-refresh').addEventListener('click', fetchGames);
+
+// ═══════════════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════════════
+renderTeamDots(new Set()); // Show all team dots immediately
+fetchGames();
+setInterval(fetchGames, 60000); // Refresh every 60 s
+</script>
+</body>
+</html>
